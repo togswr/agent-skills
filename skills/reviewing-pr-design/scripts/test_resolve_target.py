@@ -181,6 +181,19 @@ class ResolveTargetTest(unittest.TestCase):
         self.assert_resolved(self.run_script(), self.branch_target(
             base_ref="develop", base_oid=self.init, head_ref="feature/upper", head_oid=upper))
 
+    def test_pr_stacked_on_current_branch_does_not_become_base(self):
+        self.branch("feature/upper", "develop")
+        upper = self.commit("upper")
+        self.push("feature/upper")
+        self.branch("feature/top", "feature/upper")
+        top = self.commit("top")
+        self.publish_pr(13, "feature/top")
+        self.git("checkout", "-q", "feature/upper")
+        self.gh_branch_without_pr("feature/upper", [(13, "feature/top", top)])
+
+        self.assert_resolved(self.run_script(), self.branch_target(
+            base_ref="develop", base_oid=self.init, head_ref="feature/upper", head_oid=upper))
+
     def test_current_branch_with_pr_uses_base_of_that_pr_without_argument(self):
         self.branch("feature/lower", "develop")
         lower = self.commit("lower")

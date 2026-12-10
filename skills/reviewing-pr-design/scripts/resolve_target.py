@@ -71,23 +71,24 @@ def resolve_pr(number):
 def resolve_branch(branch):
     default = gh_json("repo", "view", "--json", "defaultBranchRef")["defaultBranchRef"]["name"]
     run("git", "fetch", "-q", "origin")
+    head_oid = run("git", "rev-parse", "HEAD").strip()
     return target(
         pr=None,
         title=None,
         body=None,
         own=True,
-        base_ref=lower_pr_branch(default) or default,
+        base_ref=lower_pr_branch(default, head_oid) or default,
         head_ref=branch,
-        head_oid=run("git", "rev-parse", "HEAD").strip(),
+        head_oid=head_oid,
         notes_name=branch.replace("/", "-") + "-design-notes.md",
     )
 
 
-def lower_pr_branch(default):
+def lower_pr_branch(default, head_oid):
     candidates = []
     for pr in gh_json("pr", "list", "--state", "open", "--json", "number,headRefName,headRefOid", "--limit", "1000"):
-        branch_point = merge_base("HEAD", pr["headRefOid"])
-        if branch_point is not None and not is_ancestor(branch_point, f"origin/{default}"):
+        branch_point = merge_base(head_oid, pr["headRefOid"])
+        if branch_point not in (None, head_oid) and not is_ancestor(branch_point, f"origin/{default}"):
             candidates.append((pr, branch_point))
     if not candidates:
         return None
@@ -105,7 +106,11 @@ def merge_base(a, b):
 
 
 def is_ancestor(ancestor, descendant):
-    return subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, descendant]).returncode == 0
+    cmd = ["git", "merge-base", "--is-ancestor", ancestor, descendant]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode not in (0, 1):
+        raise command_failed(cmd, result)
+    return result.returncode == 0
 
 
 def target(*, pr, title, body, own, base_ref, head_ref, head_oid, notes_name):
@@ -132,8 +137,12 @@ def gh_json(*args):
 def run(*cmd):
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
-        raise Stop(1, f"コマンドが失敗した: {' '.join(cmd)}\n{result.stderr}")
+        raise command_failed(cmd, result)
     return result.stdout
+
+
+def command_failed(cmd, result):
+    return Stop(1, f"コマンドが失敗した: {' '.join(cmd)}\n{result.stderr}")
 
 
 if __name__ == "__main__":
