@@ -92,10 +92,12 @@ def lower_pr_branch(default, head_oid):
             candidates.append((pr, branch_point))
     if not candidates:
         return None
-    for pr, point in candidates:
-        if all(other is pr or (other_point != point and is_ancestor(other_point, point))
-               for other, other_point in candidates):
-            return pr["headRefName"]
+    deepest = [(pr, point) for pr, point in candidates
+               if all(other_point == point or is_ancestor(other_point, point) for _, other_point in candidates)]
+    if len(deepest) > 1:
+        deepest = [(pr, point) for pr, point in deepest if pr["headRefOid"] == point]
+    if len(deepest) == 1:
+        return deepest[0][0]["headRefName"]
     raise Stop(2, "base の候補が 1 つに決まらない:\n"
                + "".join(f"#{pr['number']} {pr['headRefName']}\n" for pr, _ in candidates))
 

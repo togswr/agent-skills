@@ -181,6 +181,20 @@ class ResolveTargetTest(unittest.TestCase):
         self.assert_resolved(self.run_script(), self.branch_target(
             base_ref="develop", base_oid=self.init, head_ref="feature/upper", head_oid=upper))
 
+    def test_lower_pr_under_current_branch_is_chosen_over_sibling_pr_on_same_lower_pr(self):
+        self.branch("feature/lower", "develop")
+        lower = self.commit("lower")
+        self.publish_pr(10, "feature/lower")
+        self.branch("feature/sibling", "feature/lower")
+        sibling = self.commit("sibling")
+        self.publish_pr(11, "feature/sibling")
+        self.branch("feature/upper", "feature/lower")
+        upper = self.commit("upper")
+        self.gh_branch_without_pr("feature/upper", [(10, "feature/lower", lower), (11, "feature/sibling", sibling)])
+
+        self.assert_resolved(self.run_script(), self.branch_target(
+            base_ref="feature/lower", base_oid=lower, head_ref="feature/upper", head_oid=upper))
+
     def test_pr_stacked_on_current_branch_does_not_become_base(self):
         self.branch("feature/upper", "develop")
         upper = self.commit("upper")
@@ -280,6 +294,11 @@ class ResolveTargetTest(unittest.TestCase):
         self.gh_branch_without_pr("develop", [])
 
         self.assert_stopped(self.run_script(), 3, "develop に develop から先のコミットが無い\n")
+
+    def test_detached_head_without_argument_stops_with_exit_3(self):
+        self.git("checkout", "-q", "--detach")
+
+        self.assert_stopped(self.run_script(), 3, "HEAD がブランチを指していない\n")
 
     def test_gh_failure_stops_with_exit_1(self):
         self.branch("feature/upper", "develop")
