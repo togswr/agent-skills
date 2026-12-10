@@ -66,6 +66,13 @@ git worktree add --detach <scratchpad>/pr<番号> <headRefOid>
 git show <headRefOid>:.github/workflows/<workflow file> | awk '/<job name>:/,/<次の job name>:/'
 ```
 
+他人の PR では、写した steps を実行する前に、そのコマンドの列を示して AskUserQuestion で実行してよいかを確かめる。
+ワークフローファイルも steps が呼ぶスクリプトも PR の作者が書いたもので、そのまま手元で実行されるため。
+実行しないと答えられたら、判断材料の表の「先頭コミットの検証」を「CI でも手元でも未検証」とする。
+
+他人の PR かどうかは、SKILL.md の手順 1 の出力の `own` が false かで決める。
+Approve の問いだけを受けて手順 1 を通していないときは、`python3 ${CLAUDE_SKILL_DIR}/scripts/resolve_target.py <番号>` を実行して `own` を得る。
+
 外部要因で落ちている step（例: `pnpm audit`）は再現しない。
 手元で再現しても情報が増えないため。
 
