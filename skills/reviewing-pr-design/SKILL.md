@@ -1,7 +1,7 @@
 ---
 name: reviewing-pr-design
 description: 手動起動専用。GitHub の Pull Request を設計観点だけで読み、手戻りが大きくなる設計判断を格付けして報告し、指摘を local/ の記録ファイルへ残し、ユーザーが選んだ行き先（課題管理ツール・PR コメント）へ反映し、Approve の判断材料を揃える。自分の PR では、指摘ごとに直し方を確かめ、plan mode で計画の承認を受けてから修正して commit する。「PR を設計観点でレビュー」「手戻りが大きそうな部分に絞ってレビュー」「この PR は Approve していいか」と依頼された場合に使用する。
-compatibility: Claude Code 前提。gh CLI（認証済み）と git が必須。記録ファイルは対象リポジトリの `local/` 配下へ書く。指摘の反映には、使っている課題管理ツールのスキルを Skill ツールで起動する。PR へのコメントと review の submit に pr-review-comment スキルを使う。ライブラリ内部の確認に、パッケージを取り寄せるネットワークが要る。先頭コミットの手元検証に、CI のジョブを再現するツール一式が要る。
+compatibility: Claude Code 前提。gh CLI（認証済み）と git と python3 が必須。記録ファイルは対象リポジトリの `local/` 配下へ書く。指摘の反映には、使っている課題管理ツールのスキルを Skill ツールで起動する。PR へのコメントと review の submit に pr-review-comment スキルを使う。ライブラリ内部の確認に、パッケージを取り寄せるネットワークが要る。先頭コミットの手元検証に、CI のジョブを再現するツール一式が要る。
 ---
 
 # PR の設計観点レビュー
@@ -15,13 +15,14 @@ Pull Request を「マージ後に直すと高くつく設計判断」に絞っ�
 最後に Approve の判断材料を揃えて提示する。
 Approve はユーザーの指示があったときだけ送る。
 
-PR の作者がユーザー自身なら、指摘を作者へ伝える代わりにこの会話で直す。
+PR を示されなければ、今のブランチを対象にする。
+PR の作者がユーザー自身か、対象が PR の無いブランチなら、指摘を作者へ伝える代わりにこの会話で直す。
 
 ## 適用条件
 
-- ユーザーが PR の番号か URL を示し、設計観点のレビューを明示的に依頼した場合のみ起動する（手動起動専用）
+- ユーザーが PR の番号か URL を示すか、何も示さずに（今のブランチが対象）、設計観点のレビューを明示的に依頼した場合のみ起動する（手動起動専用）
 - 「Approve していいか」の問いだけを受けた場合は、[Approve の判断材料](references/approve-readiness.md) の手順だけを実行する
-- PR の作者がユーザー自身なら、行き先の選択と修正を [自分の PR の修正](references/own-pr-fix.md) に従って進める
+- 手順 1 の出力の `own` が true なら、行き先の選択と修正を [自分の PR の修正](references/own-pr-fix.md) に従って進める
 
 ## 禁止事項
 
@@ -37,23 +38,52 @@ PR の作者がユーザー自身なら、指摘を作者へ伝える代わり�
 
 ## ワークフロー
 
-### 1. PR の取り込み
+### 1. 対象の取り込み
 
-PR の本文・変更ファイル一覧・ブランチのコミット列を取る。本文は主張の一覧として扱い、後で 1 つずつ確かめる。
+対象の PR かブランチを、[resolve_target.py](scripts/resolve_target.py) で 1 つに決める。
+引数には、ユーザーが示した PR の番号か URL を渡し、示されていなければ何も渡さない。
 
 ```bash
-gh pr view <番号> --json title,body,author,baseRefName,headRefName,headRefOid,changedFiles
-gh api user --jq .login
-gh pr diff <番号> --name-only
-git fetch -q origin <baseRefName> pull/<番号>/head
-git log --oneline origin/<baseRefName>..<headRefOid>
+python3 ${CLAUDE_SKILL_DIR}/scripts/resolve_target.py [<番号>|<URL>]
 ```
 
-fork から出た PR でも読めるように、head はブランチ名ではなくコミット ID（`headRefOid`）で指す。
+PR を示されていなくても、対象をユーザーに聞き直さない。
+スクリプトは次の順で対象を決める。
+
+- 今のブランチに開いている PR があれば、その PR を対象にする
+- PR が無ければ今のブランチを対象にし、開いている PR のブランチの上に積んでいればそのブランチを、積んでいなければ既定のブランチを base にする
+
+終了コードごとに次のように扱う。
+
+| 終了コード | 扱い |
+| --- | --- |
+| 0 | 標準出力の JSON の値で進む |
+| 2 | 標準エラーに出た base の候補を示し、AskUserQuestion で base にするブランチを聞く。答えを `base_ref` とし、`git merge-base origin/<base_ref> HEAD` を `base_oid` とする。ほかの値は PR の無いブランチと同じに置く |
+| 3 | 比べるコミットが無いか、HEAD がブランチを指していない。標準エラーの内容を報告して止まる |
+| 1 | gh か git が失敗した。標準エラーの内容を報告して止まる |
+
+JSON の値は次のとおり。
+
+- `pr`・`title`・`body`: PR の番号・タイトル・本文（PR の無いブランチでは null）
+- `own`: 自分の PR と PR の無いブランチで true、他人の PR で false
+- `base_ref`・`base_oid`: base のブランチ名と、head との分岐点のコミット
+- `head_ref`・`head_oid`: head のブランチ名とコミット
+- `notes_name`: 記録ファイルの名前
+
+出力の値でコミット列と変更ファイルの一覧を取る。
+
+```bash
+git log --oneline <base_oid>..<head_oid>
+git diff --name-only <base_oid> <head_oid>
+```
+
+読む前に、決まった base（`base_ref` と `base_oid`）と head（`head_ref` と `head_oid`）とコミットの件数をユーザーへ示す。
+PR の本文（`body`）は主張の一覧として扱い、後で 1 つずつ確かめる。
+fork から出た PR でも読めるように、head はブランチ名ではなくコミット ID（`head_oid`）で指す。
 作業ツリーを切り替えない。
-ファイルは `git show <headRefOid>:<パス>` で読み、変更前後は `git diff origin/<baseRefName> <headRefOid> -- <パス>` で見る。
+ファイルは `git show <head_oid>:<パス>` で読み、変更前後は `git diff <base_oid> <head_oid> -- <パス>` で見る。
 head と base のコミット ID は記録ファイルへ書くので控えておく。
-`author.login` と `gh api user` の出力が一致すれば自分の PR として扱う。
+`own` が true なら自分の PR として扱う。
 
 ### 2. 読む範囲の決定と読み込み
 
@@ -75,7 +105,8 @@ PR 本文がライブラリの内部挙動を根拠にしているときは、�
 
 ### 4. local/ への記録
 
-報告に続けて、行き先の選択を待たずに指摘を全件記録する。[行き先ごとの書式](references/destinations.md) の「local/ の記録」に従い、対象リポジトリの `local/<領域>/pr<番号>-design-notes.md` へ書く。
+報告に続けて、行き先の選択を待たずに指摘を全件記録する。
+[行き先ごとの書式](references/destinations.md) の「local/ の記録」に従い、対象リポジトリの `local/<領域>/<notes_name>` へ書く。
 
 - 記録するのは指摘の全件。行き先が未選択でも、選択の結果 PR へ出さないと決まったものでも残す
 - ファイルの中だけで通じる指摘 ID（`R1`・`R2`）を振り、ファイルの外へ転記しない旨を冒頭に書く
@@ -101,6 +132,8 @@ PR 本文がライブラリの内部挙動を根拠にしているときは、�
 
 ### 6. Approve の判断材料
 
+手順 1 の出力の `pr` が null のときは、Approve する PR が無いので、この手順を使わない。
+
 ユーザーが Approve の可否を問うたら、[Approve の判断材料](references/approve-readiness.md) の手順で CI・レビュー・未解決スレッド・先頭コミットの検証状況を確かめる。CI が先頭コミットを検証していなければ、使い捨ての worktree で同じ手順を再現する。結果を表で示し、Approve できるか・マージを止めているものは何か・自分が見ていないものは何かを分けて書く。
 
 ユーザーが review の送信を指示したら、pr-review-comment の submit の手順で送る。
@@ -108,11 +141,16 @@ PR 本文がライブラリの内部挙動を根拠にしているときは、�
 ## 出力
 
 - レビュー報告（会話上の文章）
-- `local/<領域>/pr<番号>-design-notes.md`（指摘の全件・状態の表つき）
+- `local/<領域>/<notes_name>`（指摘の全件・状態の表つき）
 - ユーザーが選んだ行き先への反映（課題管理ツールのコメントとタスク、PR へのコメント）と、記録ファイルの状態の更新
 - 自分の PR では、指摘ごとの commit と、記録ファイルの状態の更新
 - Approve の判断材料の表と判定
 - ユーザーが指示したときは、pr-review-comment で送った review
+
+## 検証
+
+- 静的チェック: `bash ../skill-creator/scripts/validate-skill.sh "$PWD"`（このスキルのディレクトリで実行）
+- 単体テスト: `python3 -m unittest test_resolve_target.py`（[scripts/](scripts/) で実行）
 
 ## 参照
 

@@ -11,7 +11,7 @@
 次は JavaScript と TypeScript の例。
 
 ```bash
-git grep -n 'from "<パッケージ名>' <headRefOid> -- <ディレクトリ>
+git grep -n 'from "<パッケージ名>' <head_oid> -- <ディレクトリ>
 ```
 
 - テストの `it` 名を一覧し、実装の契約として何が固定されているかを読む。テストが固定している挙動は、後で変えると手戻りになる
@@ -19,7 +19,7 @@ git grep -n 'from "<パッケージ名>' <headRefOid> -- <ディレクトリ>
 次は JavaScript と TypeScript の例。
 
 ```bash
-git show <headRefOid>:<テストのパス> | grep -n '^it(\|^  it(\|^describe('
+git show <head_oid>:<テストのパス> | grep -n '^it(\|^  it(\|^describe('
 ```
 
 - 削除された文書の記述に注意する。README から方針の一文が消えていれば、方針の転換が起きている。転換の記録が別の場所にあるかを確かめる
