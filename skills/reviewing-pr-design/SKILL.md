@@ -150,7 +150,7 @@ PR 本文がライブラリの内部挙動を根拠にしているときは、�
 ## 検証
 
 - 静的チェック: `bash ../skill-creator/scripts/validate-skill.sh "$PWD"`（このスキルのディレクトリで実行）
-- 単体テスト: `python3 -m unittest test_resolve_target.py`（[scripts/](scripts/) で実行）
+- 単体テスト: `python3 -m unittest test_resolve_target.py test_resolve_base.py`（[scripts/](scripts/) で実行）
 
 ## 参照
 
